@@ -65,6 +65,14 @@ class ThumbSuggestReq(BaseModel):
     count: int = Field(6, ge=1, le=12)
 
 
+class ThumbAiReq(BaseModel):
+    project: Project
+    count: int = Field(4, ge=1, le=8)
+    cues: list[CueIn] = []
+    topic: str = ""
+    model: str | None = None
+
+
 class ApplyReq(BaseModel):
     project: Project
     template_id: str
@@ -281,14 +289,13 @@ def add_routes(router: APIRouter, ws: Workspace, jobs) -> None:
             frame.unlink(missing_ok=True)
         return {"file": out.name, "url": f"/api/exports/{out.name}"}
 
-    @router.post("/thumbnail/suggest")
-    def suggest_thumbnails(b: ThumbSuggestReq):
-        """영상 전체에서 선명하고 밝기·색감이 좋은 장면을 시간대가 고르게 흩어지도록 몇 장 추천해요 (Claude·인터넷 없이 이 컴퓨터에서 계산)."""
-        p = b.project
+    def collect_candidates(p: Project, count: int, pool: int | None = None):
+        """영상 전체를 샘플링해 점수 매기고 다양하게 pool장(기본 count장) 고른 (총길이, [{t, score, _f(프레임 파일)}], 임시 파일 목록)."""
         total = max((c.start + clip_len(c) for c in p.clips), default=0.0)
         if total <= 0:
             raise HTTPException(400, "타임라인에 영상이 없어요.")
-        n = max(b.count * 4, 16)
+        pool = pool or count
+        n = max(pool * 4, 16)
         items = []
         base = f"sug_{uuid.uuid4().hex[:8]}"
         for i in range(n):
@@ -308,13 +315,47 @@ def add_routes(router: APIRouter, ws: Workspace, jobs) -> None:
             items.append({"t": round(t, 2), "score": round(st[0], 3), "_sig": st[1], "_f": frame})
         if not items:
             raise HTTPException(400, "추천할 만한 장면을 찾지 못했어요 (영상 클립이 없거나 모두 단색이에요).")
-        picked = thumbnail.pick_diverse(items, b.count, min_gap=total / (b.count * 2.5))
-        out = []
-        for it in picked:
-            out.append({"t": it["t"], "score": it["score"], "preview": thumbnail.preview_data_uri(it["_f"])})
-        for it in items:
-            it["_f"].unlink(missing_ok=True)
+        return total, thumbnail.pick_diverse(items, pool, min_gap=total / (pool * 2.5)), items
+
+    @router.post("/thumbnail/suggest")
+    def suggest_thumbnails(b: ThumbSuggestReq):
+        """(빠른 방법) 선명하고 밝기·색감이 좋은 장면을 시간대가 고르게 몇 장 추천해요 (Claude·인터넷 없이 이 컴퓨터에서 계산)."""
+        _, picked, items = collect_candidates(b.project, b.count)
+        try:
+            out = [{"t": it["t"], "score": it["score"], "preview": thumbnail.preview_data_uri(it["_f"])} for it in picked]
+        finally:
+            for it in items:
+                it["_f"].unlink(missing_ok=True)
         return {"candidates": out}
+
+    @router.post("/thumbnail/suggest-ai")
+    def suggest_thumbnails_ai(b: ThumbAiReq):
+        """Claude가 후보 장면 사진을 직접 보고 훅이 강한 순으로 고르고, 장면마다 썸네일 제목도 제안해요 (작업으로 돌려요)."""
+        st = claude_copy.public_settings(ws.home)
+        if not st["ready"]:
+            raise HTTPException(503, st["help"])
+        _, pool, items = collect_candidates(b.project, b.count, pool=max(b.count * 2, 10))
+
+        def work():
+            import tempfile
+
+            try:
+                cues = sorted([c for c in b.cues if c.text.strip()], key=lambda c: c.start)
+                near = lambda t: " ".join(c.text.strip() for c in cues if t - 4 <= c.start <= t + 4)[:200]
+                with tempfile.TemporaryDirectory() as td:
+                    frames = []
+                    for i, it in enumerate(pool, 1):
+                        f = Path(td) / f"c{i}.jpg"
+                        thumbnail.save_jpeg_preview(it["_f"], f)
+                        frames.append((i, f, near(it["t"])))
+                    picks = claude_copy.rank_thumbnails(ws.home, frames, b.count, b.topic, b.model)
+                    return {"candidates": [{"t": pool[p["index"] - 1]["t"], "score": pool[p["index"] - 1]["score"], "hook": p["hook"], "reason": p["reason"],
+                                            "title": p["title"], "alts": p["alts"], "preview": thumbnail.preview_data_uri(pool[p["index"] - 1]["_f"])} for p in picks]}
+            finally:
+                for it in items:
+                    it["_f"].unlink(missing_ok=True)
+
+        return launch(work)
 
     # ---- 템플릿 · 엔딩 프리셋
     def find_template(tid: str) -> Template | None:

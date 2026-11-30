@@ -157,8 +157,10 @@ def _parse_json(out: str) -> dict:
     return json.loads(out)
 
 
-def run_cli(user: str, model: str, timeout: float = CLI_TIMEOUT, runner=None, system: str | None = None, schema: dict | None = None) -> dict:
-    """`claude -p`(헤드리스)로 한 번 물어서 schema 모양의 dict를 받습니다 (기본은 문구 SCHEMA). 실패하면 RuntimeError(한국어 안내)."""
+def run_cli(user: str, model: str, timeout: float = CLI_TIMEOUT, runner=None, system: str | None = None, schema: dict | None = None,
+            files: list[Path] | None = None) -> dict:
+    """`claude -p`(헤드리스)로 한 번 물어서 schema 모양의 dict를 받습니다 (기본은 문구 SCHEMA). 실패하면 RuntimeError(한국어 안내).
+    files(그림 파일)를 주면 빈 임시 폴더에 복사해 두고 Read 도구만 열어서 Claude가 직접 보게 합니다 (user에 파일 이름을 적어 주세요)."""
     system = SYSTEM if system is None else system
     schema = SCHEMA if schema is None else schema
     exe = cli_path()
@@ -168,10 +170,14 @@ def run_cli(user: str, model: str, timeout: float = CLI_TIMEOUT, runner=None, sy
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}   # 내 로그인으로 돌립니다
     schema_note = ("\n\n반드시 아래 JSON 스키마를 따르는 JSON 객체 하나만 출력하세요(설명·코드블록 없이).\n" + json.dumps(schema, ensure_ascii=False))
     base = [exe, "-p", "--output-format", "json", "--model", model]
-    rich = base + ["--system-prompt", system, "--tools", "", "--no-session-persistence", "--disable-slash-commands",
+    rich = base + ["--system-prompt", system, "--tools", "Read" if files else "", "--no-session-persistence", "--disable-slash-commands",
                             "--strict-mcp-config", "--setting-sources", "project"]
+    if files:
+        rich += ["--allowedTools", "Read"]
     with tempfile.TemporaryDirectory() as cwd:          # 프로젝트 폴더의 설정·메모를 읽지 않게 빈 폴더에서 돌립니다
-        for args in (rich, base):
+        for f in files or []:
+            shutil.copy(f, Path(cwd) / Path(f).name)
+        for args in ((rich,) if files else (rich, base)):
             try:
                 r = runner(args, input=(user + schema_note) if args is rich else (system + "\n\n" + user + schema_note),
                            capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
@@ -298,3 +304,73 @@ def ask(root: Path, system: str, schema: dict, user: str, model: str | None = No
         return _parse_json(out)
     except (json.JSONDecodeError, ValueError) as e:
         raise RuntimeError("Claude의 답을 읽지 못했어요. 한 번 더 말해 주세요.") from e
+
+
+THUMB_SYSTEM = """당신은 유튜브 쇼츠·릴스 썸네일 전문가입니다. 번호가 붙은 후보 장면 사진(과 그 장면 근처 대사)을 보고,
+시선을 확 끄는 순서대로 고릅니다. 기준: 얼굴·표정이 또렷하고 감정이 큼, 동작·사건이 보임, 피사체가 크고 중앙에 있음, 호기심을 자극함,
+화면 위쪽 글자 자리가 비어 있음. 흐리거나 눈 감은 얼굴, 평범한 배경만 있는 장면, 어색한 순간은 낮게 줍니다.
+각 선택마다 장면에 어울리는 썸네일 제목(title, 12자 이하, 대사에 없는 사실을 지어내지 않음, 궁금증·반전·감정 중 하나), 다른 제목 2개(alts), 한 문장 이유(reason), 훅 점수(hook, 1~10)를 답합니다."""
+THUMB_SCHEMA = {
+    "type": "object",
+    "properties": {"picks": {"type": "array", "items": {"type": "object", "properties": {
+        "index": {"type": "integer"}, "hook": {"type": "integer"}, "reason": {"type": "string"}, "title": {"type": "string"},
+        "alts": {"type": "array", "items": {"type": "string"}}}, "required": ["index", "hook", "reason", "title", "alts"], "additionalProperties": False}}},
+    "required": ["picks"], "additionalProperties": False,
+}
+
+
+def rank_thumbnails(root: Path, frames: list[tuple[int, Path, str]], count: int, topic: str = "", model: str | None = None,
+                    client=None, runner=None) -> list[dict]:
+    """frames = [(번호, 그림 파일, 그 장면 근처 대사)]. Claude가 사진을 보고 훅이 강한 순으로 count장 + 제목을 고릅니다.
+    반환: [{index, hook, reason, title, alts}] (훅 높은 순). 준비 안 됐거나 실패하면 RuntimeError(한국어 안내)."""
+    import base64
+
+    model = model or load_settings(root).get("model", DEFAULT_MODEL)
+    if model not in MODELS:
+        model = DEFAULT_MODEL
+    head = (f"후보 {len(frames)}장 중 훅이 강한 순서로 {count}장을 골라 주세요. index는 아래 번호예요." + (f"\n영상 주제: {topic}" if topic.strip() else ""))
+    lines = [f"[{i}] 대사: {line or '(없음)'}" for i, _, line in frames]
+    names = {i: Path(f).name for i, f, _ in frames}
+    if client is None and engine_for(root) == "cli":
+        user = head + "\n사진 파일을 Read 도구로 모두 열어 보세요.\n" + "\n".join(f"[{i}] 파일 {names[i]} · 대사: {line or '(없음)'}" for i, _, line in frames)
+        data = run_cli(user, model, runner=runner, system=THUMB_SYSTEM, schema=THUMB_SCHEMA, files=[f for _, f, _ in frames], timeout=240)
+    else:
+        key, _ = api_key(root)
+        if client is None:
+            if not key:
+                raise RuntimeError(NO_KEY)
+            client = _client(key)
+        content: list[dict] = [{"type": "text", "text": head}]
+        for (i, f, line), ln in zip(frames, lines):
+            content.append({"type": "text", "text": ln})
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(Path(f).read_bytes()).decode()}})
+        try:
+            import anthropic
+            errors = (anthropic.APIError,)
+        except ImportError:
+            errors = ()
+        try:
+            r = client.messages.create(model=model, max_tokens=3000, system=THUMB_SYSTEM,
+                                       output_config={"format": {"type": "json_schema", "schema": THUMB_SCHEMA}},
+                                       messages=[{"role": "user", "content": content}])
+        except errors as e:  # type: ignore[misc]
+            raise RuntimeError(f"Claude 호출에 실패했어요: {getattr(e, 'message', e)}") from e
+        out = next((b.text for b in r.content if getattr(b, "type", "") == "text"), "")
+        try:
+            data = _parse_json(out)
+        except (json.JSONDecodeError, ValueError) as e:
+            raise RuntimeError("Claude의 답을 읽지 못했어요. 한 번 더 눌러 주세요.") from e
+    valid = {i for i, _, _ in frames}
+    picks, seen = [], set()
+    for p in data.get("picks", []):
+        try:
+            i = int(p["index"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if i in valid and i not in seen:
+            seen.add(i)
+            picks.append({"index": i, "hook": max(1, min(10, int(p.get("hook") or 5))), "reason": str(p.get("reason", "")),
+                          "title": " ".join(str(p.get("title", "")).split()), "alts": [" ".join(str(a).split()) for a in p.get("alts", [])][:2]})
+    if not picks:
+        raise RuntimeError("Claude가 고른 장면이 없어요. 한 번 더 눌러 주세요.")
+    return sorted(picks, key=lambda x: -x["hook"])[:count]
