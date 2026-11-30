@@ -335,6 +335,29 @@
   #keysDlg h3 { margin: 12px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--accent2); grid-column: 1 / -1; }
   #keysDlg .kr { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px solid var(--line); }
   #keysDlg .kr span:last-child { white-space: nowrap; }
+  /* ---- 도구 큰 모달 (속성 패널은 항상 고정, 나머지 도구는 여기서) ---- */
+  #toolModal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: #000b; padding: 2vh 2vw; }
+  #toolModal[hidden] { display: none; }
+  .tm-box { display: grid; grid-template-columns: 176px minmax(0, 1fr); width: min(1240px, 100%); height: min(900px, 100%); background: var(--panel); border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; box-shadow: 0 20px 70px #000c; }
+  .tm-nav { display: flex; flex-direction: column; gap: 3px; padding: 12px 8px; background: var(--bg); border-right: 1px solid var(--line); min-height: 0; }
+  .tm-title { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .06em; padding: 2px 8px 8px; }
+  .tm-nav button { display: flex; gap: 8px; align-items: flex-start; text-align: left; border: 0; background: transparent; color: var(--muted); padding: 8px 8px; border-radius: 8px; font-weight: 600; }
+  .tm-nav button small { display: block; font-weight: 400; font-size: 10.5px; opacity: .75; margin-top: 1px; }
+  .tm-nav button .ic { margin-top: 2px; flex: none; }
+  .tm-nav button:hover:not(:disabled) { background: var(--panel2); color: var(--ink); }
+  .tm-nav button.lit { background: var(--accent); color: #1a1208; }
+  .tm-nav .tm-x { align-items: center; justify-content: space-between; border: 1px solid var(--line2); }
+  .tm-nav kbd { font-size: 10px; opacity: .7; }
+  .tm-body { overflow: auto; padding: 16px 24px 32px; min-width: 0; min-height: 0; }
+  .tm-body .dockpane.on { max-width: 860px; margin: 0 auto; }
+  .tm-body #aiDlg.on { max-width: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 12px; align-items: start; }
+  #aiDlg.on > .aihead, #aiDlg.on > #aiSetup { grid-column: 1 / -1; margin: 0; }
+  #aiDlg.on > section { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--panel2); margin: 0; }
+  #aiDlg.on > section:has(#chatBox) { grid-column: 1 / -1; }
+  #aiDlg.on > section .chat { background: var(--panel); }
+  #aiDlg.on > section select, #aiDlg.on > section input[type=text] { max-width: 100%; }
+  #toolsDlg img.thumb, #toolsDlg video { max-height: 48vh; width: auto; max-width: 100%; }
+  @media (max-width: 760px) { .tm-box { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } .tm-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); } .tm-nav small, .tm-title { display: none; } }
   @media (max-width: 1750px) { #appbar a { display: none; } }
   @media (max-width: 1100px) { :root { --binw: 190px; --dockw: 260px; } #appbar .lb { display: none; } }
 </style>
@@ -411,6 +434,8 @@
     <span class="sep"></span>
     <button id="joinBtn" title="여러 영상을 순서대로 이어 붙이면서 앞뒤 불량 프레임 정리, 색·소리 맞춤, 가장 자연스러운 전환을 자동으로"><svg class="ic"><use href="#i-film"/></svg><span class="lb">자동 이어붙이기</span></button>
     <button id="aiBtn" title="자동 자막, 무음·군말 자르기, 장면 나누기, 노이즈 제거, 읽기, 번역 더빙"><svg class="ic"><use href="#i-spark"/></svg><span class="lb">AI 도구</span></button>
+    <button id="voiceBtn" title="내 목소리·더빙 성우 목소리를 등록해요"><svg class="ic"><use href="#i-wave"/></svg><span class="lb">목소리</span></button>
+    <button id="toolsBtn" title="쇼츠 도구: 문구·썸네일·내보내기"><svg class="ic"><use href="#i-phone"/></svg><span class="lb">쇼츠 도구</span></button>
     <button id="chatBtn" title="한국어로 말하듯 편집 지시 (앞 3초 잘라, '음' 다 지워, BGM 줄여…) — Claude가 할 일을 먼저 보여주고 확인하면 적용해요"><svg class="ic"><use href="#i-spark"/></svg><span class="lb">글로 편집 채팅</span></button>
   </div>
 </header>
@@ -448,9 +473,37 @@
   </section>
   <div id="hs2" class="split" role="separator" aria-orientation="vertical"></div>
   <section id="dock" class="panel">
-    <div class="ph"><div class="tabs2"><button id="dkTabI" class="lit"><svg class="ic"><use href="#i-sliders"/></svg>속성</button><button id="dkTabA"><svg class="ic"><use href="#i-spark"/></svg>AI 도구</button><button id="dkTabV"><svg class="ic"><use href="#i-wave"/></svg>목소리</button><button id="dkTabJ"><svg class="ic"><use href="#i-film"/></svg>이어붙이기</button><button id="dkTabT"><svg class="ic"><use href="#i-spark"/></svg>쇼츠 도구</button></div><span style="flex:1"></span><button id="dockHide" title="패널 접기"><svg class="ic"><use href="#i-panel-r"/></svg></button></div>
+    <div class="ph"><div class="tabs2"><button id="dkTabI" class="lit"><svg class="ic"><use href="#i-sliders"/></svg>속성</button></div><span class="meta" style="flex:1;text-align:right" title="속성 패널은 항상 고정돼 있어요">고정</span></div>
     <div class="pb">
       <div id="inspector" class="dockpane on"></div>
+    </div>
+  </section>
+</div>
+<div id="vs" class="split" role="separator" aria-orientation="horizontal"></div>
+
+<div id="tlBar">
+  <div class="grp"><button id="zOut" title="축소 (-)"><svg class="ic"><use href="#i-minus"/></svg></button><input type="range" id="zoom" min="5" max="800" value="60" title="확대"><button id="zIn" title="확대 (+)"><svg class="ic"><use href="#i-plus"/></svg></button><button id="zFit" title="전체 보기"><svg class="ic"><use href="#i-fit"/></svg></button></div>
+  <div class="grp"><label class="chk" title="클립 끝·재생 위치·길이 가이드에 붙이기"><input type="checkbox" id="snapChk" checked><svg class="ic"><use href="#i-magnet"/></svg>자석</label>
+    <label class="chk" title="타임라인에 쇼츠·릴스 길이 제한선을 보여 줘요"><input type="checkbox" id="guideChk" checked><svg class="ic"><use href="#i-flag"/></svg>길이 가이드</label></div>
+  <div class="grp"><svg class="ic muted"><use href="#i-height"/></svg><input type="range" id="rowScale" min="0.6" max="2" step="0.1" value="1" title="트랙 높이"></div>
+  <div class="grp"><label class="check" title="헤드폰을 쓸 때만 켜세요"><input type="checkbox" id="monitorChk"> 녹음 중 소리 듣기</label>
+    <span class="muted">싱크</span><input type="number" id="latency" step="10" value="0"><span class="muted">ms</span></div>
+  <div id="lenBadges"></div>
+</div>
+<div id="timeline"><div id="tlInner"><div id="heads"></div><canvas id="tl"></canvas></div></div>
+
+<div id="toolModal" hidden>
+  <div class="tm-box" role="dialog" aria-modal="true" aria-label="도구">
+    <nav class="tm-nav">
+      <div class="tm-title">도구</div>
+      <button id="dkTabA"><svg class="ic"><use href="#i-spark"/></svg><span>AI 도구<small>자막·자르기·더빙·글로 편집</small></span></button>
+      <button id="dkTabV"><svg class="ic"><use href="#i-wave"/></svg><span>목소리<small>내 목소리 등록</small></span></button>
+      <button id="dkTabJ"><svg class="ic"><use href="#i-film"/></svg><span>이어붙이기<small>여러 영상 자동 연결</small></span></button>
+      <button id="dkTabT"><svg class="ic"><use href="#i-phone"/></svg><span>쇼츠 도구<small>문구·썸네일·내보내기</small></span></button>
+      <span style="flex:1"></span>
+      <button id="tmClose" class="tm-x" title="닫기 (Esc)">닫기 <kbd>Esc</kbd></button>
+    </nav>
+    <div class="tm-body">
       <div id="toolsDlg" class="dockpane"></div>
       <div id="voiceDlg" class="dockpane">
         <h3 style="margin:0 0 2px;font-size:14px">🎙 목소리 등록</h3>
@@ -506,7 +559,7 @@
         </section>
       </div>
       <div id="aiDlg" class="dockpane">
-        <div class="aihead"><span class="muted" id="aiTarget"></span><button id="aiClose">속성으로</button></div>
+        <div class="aihead"><span class="muted" id="aiTarget"></span><button id="aiClose">닫기</button></div>
         <p id="aiSetup" class="muted"></p>
   <section>
     <h3>1. 자동 자막</h3><p class="muted">말을 받아 적어 자막 트랙에 넣어요 (faster-whisper, 한국어 지원).</p>
@@ -605,21 +658,8 @@
   </section>
       </div>
     </div>
-  </section>
+  </div>
 </div>
-<div id="vs" class="split" role="separator" aria-orientation="horizontal"></div>
-
-<div id="tlBar">
-  <div class="grp"><button id="zOut" title="축소 (-)"><svg class="ic"><use href="#i-minus"/></svg></button><input type="range" id="zoom" min="5" max="800" value="60" title="확대"><button id="zIn" title="확대 (+)"><svg class="ic"><use href="#i-plus"/></svg></button><button id="zFit" title="전체 보기"><svg class="ic"><use href="#i-fit"/></svg></button></div>
-  <div class="grp"><label class="chk" title="클립 끝·재생 위치·길이 가이드에 붙이기"><input type="checkbox" id="snapChk" checked><svg class="ic"><use href="#i-magnet"/></svg>자석</label>
-    <label class="chk" title="타임라인에 쇼츠·릴스 길이 제한선을 보여 줘요"><input type="checkbox" id="guideChk" checked><svg class="ic"><use href="#i-flag"/></svg>길이 가이드</label></div>
-  <div class="grp"><svg class="ic muted"><use href="#i-height"/></svg><input type="range" id="rowScale" min="0.6" max="2" step="0.1" value="1" title="트랙 높이"></div>
-  <div class="grp"><label class="check" title="헤드폰을 쓸 때만 켜세요"><input type="checkbox" id="monitorChk"> 녹음 중 소리 듣기</label>
-    <span class="muted">싱크</span><input type="number" id="latency" step="10" value="0"><span class="muted">ms</span></div>
-  <div id="lenBadges"></div>
-</div>
-<div id="timeline"><div id="tlInner"><div id="heads"></div><canvas id="tl"></canvas></div></div>
-
 <input type="file" id="srtIn" accept=".srt,.vtt,.ass,.ssa" hidden>
 <dialog id="srtDlg"></dialog>
 <dialog id="keysDlg">
@@ -3024,8 +3064,9 @@ function applyLayout() {
   const rs = document.documentElement.style;
   rs.setProperty('--binw', ui.binW + 'px'); rs.setProperty('--dockw', ui.dockW + 'px');
   rs.setProperty('--tlh', `min(${ui.tlH}px, 64vh)`);
-  document.body.classList.toggle('no-bin', !ui.binOpen); document.body.classList.toggle('no-dock', !ui.dockOpen);
-  $('binShow').hidden = ui.binOpen; $('dockShow').hidden = ui.dockOpen;
+  ui.dockOpen = true;   // 속성 패널은 항상 고정
+  document.body.classList.toggle('no-bin', !ui.binOpen); document.body.classList.remove('no-dock');
+  $('binShow').hidden = ui.binOpen; $('dockShow').hidden = true;
   layout();
 }
 function splitter(el, kind) {
@@ -3048,21 +3089,27 @@ function splitter(el, kind) {
 splitter($('hs1'), 'bin'); splitter($('hs2'), 'dock'); splitter($('vs'), 'v');
 $('binHide').onclick = () => { ui.binOpen = false; applyLayout(); save(); };
 $('binShow').onclick = () => { ui.binOpen = true; applyLayout(); save(); };
-$('dockHide').onclick = () => { ui.dockOpen = false; applyLayout(); save(); };
-$('dockShow').onclick = () => { ui.dockOpen = true; applyLayout(); save(); };
 $('binAdd').onclick = () => $('fileIn').click();
 window.addEventListener('resize', () => applyLayout());
 
-// ---- 오른쪽 패널 탭: 속성 / AI 도구
+// ---- 도구 큰 모달: AI 도구 / 목소리 / 이어붙이기 / 쇼츠 도구 (속성은 오른쪽에 항상 고정)
 function setDock(which) {
   const ai = which === 'ai', vo = which === 'voice', jo = which === 'join', tl = which === 'tools', insp = !ai && !vo && !jo && !tl;
-  $('inspector').classList.toggle('on', insp); $('aiDlg').classList.toggle('on', ai); $('voiceDlg').classList.toggle('on', vo); $('joinDlg').classList.toggle('on', jo); $('toolsDlg').classList.toggle('on', tl);
-  $('dkTabI').classList.toggle('lit', insp); $('dkTabA').classList.toggle('lit', ai); $('dkTabV').classList.toggle('lit', vo); $('dkTabJ').classList.toggle('lit', jo); $('dkTabT').classList.toggle('lit', tl);
+  $('toolModal').hidden = insp;
+  $('inspector').classList.add('on');
+  $('aiDlg').classList.toggle('on', ai); $('voiceDlg').classList.toggle('on', vo); $('joinDlg').classList.toggle('on', jo); $('toolsDlg').classList.toggle('on', tl);
+  $('dkTabA').classList.toggle('lit', ai); $('dkTabV').classList.toggle('lit', vo); $('dkTabJ').classList.toggle('lit', jo); $('dkTabT').classList.toggle('lit', tl);
+  for (const [id, on] of [['aiBtn', ai], ['voiceBtn', vo], ['joinBtn', jo], ['toolsBtn', tl]]) $(id).classList.toggle('lit', on);
   if (tl && window.__tools) window.__tools.show();
-  $('aiBtn').classList.toggle('lit', ai); $('joinBtn').classList.toggle('lit', jo);
-  if (!ui.dockOpen) { ui.dockOpen = true; applyLayout(); }
+  if (!insp) { const b = document.querySelector('.tm-body'); if (b) b.scrollTop = 0; }
 }
-$('dkTabI').onclick = () => setDock('insp'); $('dkTabA').onclick = () => openAi(); $('dkTabV').onclick = () => openVoice(); $('dkTabJ').onclick = () => openJoin(); $('dkTabT').onclick = () => setDock('tools'); $('joinBtn').onclick = () => openJoin();
+$('dkTabI').onclick = () => setDock('insp'); $('dkTabA').onclick = () => openAi(); $('dkTabV').onclick = () => openVoice(); $('dkTabJ').onclick = () => openJoin(); $('dkTabT').onclick = () => setDock('tools');
+$('joinBtn').onclick = () => openJoin(); $('voiceBtn').onclick = () => openVoice(); $('toolsBtn').onclick = () => setDock('tools');
+$('tmClose').onclick = () => setDock('insp');
+$('toolModal').addEventListener('pointerdown', (e) => { if (e.target === $('toolModal')) setDock('insp'); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('toolModal').hidden && !menuOpen) { e.preventDefault(); e.stopImmediatePropagation(); setDock('insp'); }
+}, true);
 
 // ---- 작업공간 프리셋
 const WS = {
@@ -4099,6 +4146,7 @@ $('jApply').onclick = () => jGuard(async () => {
     sel.clip = (res.clips.find((c) => c.track === vt.id) || {}).id || null;
   });
   loadPeaksFor(); seek(start); fillJoinBin();
+  setTimeout(() => setDock('insp'), 900);   // 결과를 타임라인에서 바로 보도록 모달을 닫아요
   jSay(`✅ 타임라인에 이어 붙였어요 (${res.plan.clips.length}개 영상, 이음새 ${res.plan.seams.length}곳, 총 ${res.plan.total.toFixed(1)}초). ⌘Z로 되돌릴 수 있어요.`, false, 'jMsg2');
   J.fromClips = res.clips.filter((c) => c.track === vt.id).map((c) => c.id);   // 다시 분석·적용하면 이번에 놓은 클립(이음 모핑 다리 포함)을 대신해요
 }, 'jMsg2');
