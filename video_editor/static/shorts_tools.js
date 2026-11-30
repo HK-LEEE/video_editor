@@ -263,6 +263,10 @@ async function loadSettings() { try { C.settings = await api('/settings'); } cat
 function pageCopy() {
   const s = C.settings;
   body().innerHTML = `
+    <div class="card"><b>🖼 썸네일 후보 자동 추천</b>
+      <p class="muted">영상 전체에서 선명하고 밝기·색감이 좋은 장면을 시간대가 고르게 뽑아요 (이 컴퓨터에서 계산, Claude 필요 없음). 마음에 드는 장면을 누르면 아래 글자를 얹은 9:16 PNG로 만들어요.</p>
+      <div class="row"><input type="text" id="sgText" placeholder="썸네일 글자 (비우면 글자 없이)" value="${esc(C.sgText || '')}" maxlength="60"><select id="sgN"><option>4</option><option selected>6</option><option>8</option></select><span class="muted">장</span><button id="sgGo" class="primary">후보 뽑기</button></div>
+      <div id="sgMsg" class="tmsg"></div><div id="sgOut"></div></div>
     <p class="muted">자막(대본)을 Claude가 읽고 <b>첫 3초 훅 제목, 썸네일 문구, 유튜브 쇼츠·인스타 릴스 업로드 문구</b>를 뽑아요. 대본 글만 보내고 영상·소리는 보내지 않아요.</p>
     <div class="card"><b>Claude 연결</b>
       <div class="row"><span class="muted">방식</span><select id="kEng"></select></div>
@@ -282,8 +286,27 @@ function pageCopy() {
   $('#kModel').onchange = async (e) => { C.settings = await api('/settings', { method: 'PUT', json: { model: e.target.value } }); };
   $('#cTopic').oninput = (e) => (C.topic = e.target.value); $('#cNote').oninput = (e) => (C.note = e.target.value);
   $('#cGo').onclick = genCopy;
+  $('#sgText').oninput = (e) => (C.sgText = e.target.value);
+  $('#sgGo').onclick = suggestThumbs;
+  if (C.sug) paintSug();
   if (C.res) renderCopy();
   if (!C.settings) loadSettings().then(() => cur === 'copy' && paintKey());
+}
+async function suggestThumbs() {
+  $('#sgGo').disabled = true; say('sgMsg', '장면을 고르는 중… (영상 길이에 따라 몇 초~수십 초)');
+  try { C.sug = (await api('/thumbnail/suggest', { json: { project: ed.projectBody(), count: +$('#sgN').value || 6 } })).candidates; say('sgMsg', `후보 ${C.sug.length}장! 마음에 드는 장면을 누르세요.`); paintSug(); }
+  catch (e) { say('sgMsg', e.message, true); }
+  $('#sgGo').disabled = false;
+}
+function paintSug() {
+  const box = $('#sgOut'); if (!box) return;
+  box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px">${C.sug.map((c, i) => `<div class="card" style="padding:4px;text-align:center"><img data-pick="${i}" src="${c.preview}" style="width:100%;border-radius:6px;cursor:pointer" title="이 장면으로 썸네일 만들기"><div class="muted" style="font-size:11px">${c.t.toFixed(1)}초 · 점수 ${Math.round(c.score * 100)}</div><div data-res="${i}"></div></div>`).join('')}</div>`;
+  box.querySelectorAll('[data-pick]').forEach((im) => (im.onclick = async () => {
+    const i = +im.dataset.pick, res = box.querySelector(`[data-res="${i}"]`); res.textContent = '만드는 중…';
+    try { const j = await api('/thumbnail', { json: { project: ed.projectBody(), t: C.sug[i].t, text: $('#sgText').value } });
+      res.innerHTML = `<a href="${j.url}" target="_blank" rel="noopener" style="color:var(--accent)">보기</a> · <a href="${j.url}" download style="color:var(--accent)">PNG 내려받기</a>`; }
+    catch (e) { res.textContent = e.message; }
+  }));
 }
 function paintKey() {
   const s = C.settings; if (!s || !$('#kStat')) return;
