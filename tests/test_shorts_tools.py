@@ -1,6 +1,7 @@
 import subprocess
 import json
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -327,6 +328,40 @@ def test_thumbnail_suggest(api):
     assert cand == sorted(cand, key=lambda x: x["t"])
     assert cand[0]["preview"].startswith("data:image/jpeg;base64,")
     assert c.post("/api/thumbnail/suggest", json={"project": {"tracks": tracks(), "clips": []}}).status_code == 400
+
+
+def test_thumbnail_suggest_ai(api, tmp_path, monkeypatch):
+    c, tmp, ws = api
+    sharp = tmp / "s.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(sharp)], check=True)
+    sm = upload(c, sharp)
+    p = {"tracks": tracks(), "clips": [{"id": "c1", "track": "v1", "media": sm["id"], "src_in": 0, "src_out": 6, "start": 0}]}
+    monkeypatch.setattr(claude_copy, "cli_path", lambda: "/usr/bin/claude")
+    seen = {}
+
+    real_run = subprocess.run
+
+    def run(args, **kw):
+        if args[0] != "/usr/bin/claude":
+            return real_run(args, **kw)
+        seen["args"], seen["kw"], seen["files"] = args, kw, sorted(f.name for f in Path(kw["cwd"]).iterdir())
+        out = {"picks": [{"index": 2, "hook": 9, "reason": "표정이 커요", "title": "  이거  실화?  ", "alts": ["반전", "헉"]},
+                         {"index": 99, "hook": 5, "reason": "없는 번호", "title": "x", "alts": []},
+                         {"index": 1, "hook": 6, "reason": "무난", "title": "첫 장면", "alts": []}]}
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"result": "", "structured_output": out}), stderr="")
+    monkeypatch.setattr(claude_copy.subprocess, "run", run)
+    r = c.post("/api/thumbnail/suggest-ai", json={"project": p, "count": 2, "cues": [{"start": 1, "text": "대박 사건"}]})
+    assert r.status_code == 200, r.text
+    j = wait(c, r.json()["job"])
+    assert j["status"] == "done", j
+    cand = j["result"]["candidates"]
+    assert [x["title"] for x in cand] == ["이거 실화?", "첫 장면"] and cand[0]["hook"] == 9 and cand[0]["alts"] == ["반전", "헉"]
+    assert cand[0]["preview"].startswith("data:image/jpeg;base64,")
+    assert "Read" in seen["args"] and any(f.endswith(".jpg") for f in seen["files"]) and "대박 사건" in seen["kw"]["input"]
+    assert not list((ws.root / "cache").glob("sug_*"))                  # 임시 프레임은 지워져요
+    # Claude 준비가 안 되면 안내
+    monkeypatch.setattr(claude_copy, "cli_path", lambda: None)
+    assert c.post("/api/thumbnail/suggest-ai", json={"project": p}).status_code == 503
 
 
 # ---------------------------------------------------------------- 템플릿 · 엔딩 · 일괄 적용

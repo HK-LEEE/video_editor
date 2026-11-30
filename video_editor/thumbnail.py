@@ -120,3 +120,10 @@ def preview_data_uri(frame: Path) -> str:
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=82)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def save_jpeg_preview(frame: Path, out: Path, width: int = 640) -> None:
+    """Claude에게 보여 줄 작은 JPG (원래 비율 그대로)."""
+    im = Image.open(frame).convert("RGB")
+    im.thumbnail((width, width))
+    im.save(out, "JPEG", quality=82)
