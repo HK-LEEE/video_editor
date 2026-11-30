@@ -310,6 +310,25 @@ def test_thumbnail(api):
     assert c.post("/api/thumbnail", json={"project": p, "t": 9.0, "text": "x"}).status_code == 400
 
 
+def test_thumbnail_suggest(api):
+    c, tmp, ws = api
+    # 어둡고 단색인 영상 + 줄무늬가 있는 또렷한 영상: 또렷한 쪽 장면이 골라져야 해요
+    dark = upload(c, make_video(tmp / "d.mp4", 4, color="black", size="640x360"))
+    sharp = tmp / "s.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(sharp)], check=True)
+    sm = upload(c, sharp)
+    p = {"tracks": tracks(), "clips": [
+        {"id": "c1", "track": "v1", "media": dark["id"], "src_in": 0, "src_out": 4, "start": 0},
+        {"id": "c2", "track": "v1", "media": sm["id"], "src_in": 0, "src_out": 4, "start": 4}]}
+    r = c.post("/api/thumbnail/suggest", json={"project": p, "count": 3})
+    assert r.status_code == 200, r.text
+    cand = r.json()["candidates"]
+    assert 1 <= len(cand) <= 3 and all(x["t"] >= 4 for x in cand)       # 단색 암전 구간은 빠져요
+    assert cand == sorted(cand, key=lambda x: x["t"])
+    assert cand[0]["preview"].startswith("data:image/jpeg;base64,")
+    assert c.post("/api/thumbnail/suggest", json={"project": {"tracks": tracks(), "clips": []}}).status_code == 400
+
+
 # ---------------------------------------------------------------- 템플릿 · 엔딩 · 일괄 적용
 
 def _setup_template(c, tmp):

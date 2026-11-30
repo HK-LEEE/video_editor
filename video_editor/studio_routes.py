@@ -60,6 +60,11 @@ class ThumbReq(BaseModel):
     position: float = Field(0.2, ge=0, le=0.8)
 
 
+class ThumbSuggestReq(BaseModel):
+    project: Project
+    count: int = Field(6, ge=1, le=12)
+
+
 class ApplyReq(BaseModel):
     project: Project
     template_id: str
@@ -250,14 +255,18 @@ def add_routes(router: APIRouter, ws: Workspace, jobs) -> None:
         return {"project": r.project.model_dump(), "summaries": r.summaries, "warnings": r.warnings, "short": r.short,
                 "length_before": round(chat_edit.project_length(b.project), 2), "length_after": round(chat_edit.project_length(r.project), 2)}
 
+    def visible_clip(p: Project, t: float):
+        """시각 t에 맨 위로 보이는 영상 클립 (없으면 None)."""
+        order = {tr.id: i for i, tr in enumerate(p.tracks) if tr.kind == "video" and not tr.mute}
+        hit = [c for c in p.clips if c.track in order and c.layout == "full" and c.start - 1e-6 <= t < c.start + clip_len(c)]
+        return max(hit, key=lambda c: order[c.track]) if hit else None
+
     @router.post("/thumbnail")
     def make_thumbnail(b: ThumbReq):
         p = b.project
-        order = {t.id: i for i, t in enumerate(p.tracks) if t.kind == "video" and not t.mute}
-        hit = [c for c in p.clips if c.track in order and c.layout == "full" and c.start - 1e-6 <= b.t < c.start + clip_len(c)]
-        if not hit:
+        c = visible_clip(p, b.t)
+        if not c:
             raise HTTPException(400, "그 시각에는 보이는 영상이 없어요.")
-        c = max(hit, key=lambda c: order[c.track])
         m = ws.meta(c.media)
         if not m["has_video"]:
             raise HTTPException(400, "그 시각의 클립에 화면이 없어요.")
@@ -271,6 +280,41 @@ def add_routes(router: APIRouter, ws: Workspace, jobs) -> None:
         finally:
             frame.unlink(missing_ok=True)
         return {"file": out.name, "url": f"/api/exports/{out.name}"}
+
+    @router.post("/thumbnail/suggest")
+    def suggest_thumbnails(b: ThumbSuggestReq):
+        """영상 전체에서 선명하고 밝기·색감이 좋은 장면을 시간대가 고르게 흩어지도록 몇 장 추천해요 (Claude·인터넷 없이 이 컴퓨터에서 계산)."""
+        p = b.project
+        total = max((c.start + clip_len(c) for c in p.clips), default=0.0)
+        if total <= 0:
+            raise HTTPException(400, "타임라인에 영상이 없어요.")
+        n = max(b.count * 4, 16)
+        items = []
+        base = f"sug_{uuid.uuid4().hex[:8]}"
+        for i in range(n):
+            t = total * (i + 0.5) / n
+            c = visible_clip(p, t)
+            if not c or not ws.meta(c.media)["has_video"]:
+                continue
+            frame = ws.root / "cache" / f"{base}_{i}.png"
+            try:
+                thumbnail.grab_frame(ws.media_file(c.media), c.src_in + (t - c.start) * c.speed, frame)
+                st = thumbnail.frame_stats(frame)
+            except RuntimeError:
+                continue
+            if st is None:
+                frame.unlink(missing_ok=True)
+                continue
+            items.append({"t": round(t, 2), "score": round(st[0], 3), "_sig": st[1], "_f": frame})
+        if not items:
+            raise HTTPException(400, "추천할 만한 장면을 찾지 못했어요 (영상 클립이 없거나 모두 단색이에요).")
+        picked = thumbnail.pick_diverse(items, b.count, min_gap=total / (b.count * 2.5))
+        out = []
+        for it in picked:
+            out.append({"t": it["t"], "score": it["score"], "preview": thumbnail.preview_data_uri(it["_f"])})
+        for it in items:
+            it["_f"].unlink(missing_ok=True)
+        return {"candidates": out}
 
     # ---- 템플릿 · 엔딩 프리셋
     def find_template(tid: str) -> Template | None:

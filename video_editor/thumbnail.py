@@ -64,3 +64,59 @@ def render(frame: Path, text: str, out: Path, color: str = "#ffe135", position: 
     out.parent.mkdir(parents=True, exist_ok=True)
     im.convert("RGB").save(out, "PNG")
     return out
+
+
+# ---------------------------------------------------------------- 썸네일 후보 자동 추천
+def frame_stats(path: Path):
+    """프레임 한 장을 (점수, 비교용 작은 그림)으로. 점수 = 선명도 + 밝기 적당함 + 대비 + 색감. 거의 단색(암전·페이드)이면 None."""
+    import numpy as np
+
+    im = Image.open(path).convert("RGB")
+    im.thumbnail((320, 320))
+    a = np.asarray(im, dtype=np.float32) / 255.0
+    g = a @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    if g.std() < 0.03:
+        return None
+    lap = g[1:-1, 1:-1] * 4 - g[:-2, 1:-1] - g[2:, 1:-1] - g[1:-1, :-2] - g[1:-1, 2:]
+    sharp = min(1.0, float(np.log1p(lap.var() * 1000)) / 6.0)        # 흐릿하면 낮고, 또렷하면 1에 가까움
+    mean = float(g.mean())
+    bright = max(0.0, 1 - abs(mean - 0.5) * 2.2)                     # 너무 어둡거나 너무 밝으면 감점
+    contrast = min(1.0, float(g.std()) / 0.25)
+    sat = float((a.max(2) - a.min(2)).mean())
+    color = min(1.0, sat / 0.35)
+    score = 0.45 * sharp + 0.25 * bright + 0.15 * contrast + 0.15 * color
+    small = np.asarray(Image.fromarray((g * 255).astype("uint8")).resize((16, 16)), dtype=np.float32) / 255.0
+    return score, small
+
+
+def pick_diverse(items: list[dict], count: int, min_gap: float, min_diff: float = 0.06) -> list[dict]:
+    """점수 높은 순으로 고르되, 이미 고른 장면과 시각이 너무 가깝거나 그림이 비슷하면 건너뛰어 다양하게 뽑아요."""
+    import numpy as np
+
+    chosen: list[dict] = []
+    for it in sorted(items, key=lambda x: -x["score"]):
+        if all(abs(it["t"] - c["t"]) >= min_gap and float(np.abs(it["_sig"] - c["_sig"]).mean()) >= min_diff for c in chosen):
+            chosen.append(it)
+        if len(chosen) >= count:
+            break
+    if len(chosen) < count:        # 비슷한 장면뿐인 영상이면 시각만 떨어뜨려 채워요
+        for it in sorted(items, key=lambda x: -x["score"]):
+            if it not in chosen and all(abs(it["t"] - c["t"]) >= min_gap / 2 for c in chosen):
+                chosen.append(it)
+            if len(chosen) >= count:
+                break
+    return sorted(chosen, key=lambda x: x["t"])
+
+
+def preview_data_uri(frame: Path) -> str:
+    """후보 미리보기: 9:16 가운데 자르기 작은 JPG를 data URI로 (파일을 따로 남기지 않아요)."""
+    import base64
+    import io
+
+    im = Image.open(frame).convert("RGB")
+    k = max(270 / im.width, 480 / im.height)
+    im = im.resize((int(im.width * k) + 1, int(im.height * k) + 1))
+    im = im.crop(((im.width - 270) // 2, (im.height - 480) // 2, (im.width - 270) // 2 + 270, (im.height - 480) // 2 + 480))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=82)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()

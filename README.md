@@ -135,7 +135,7 @@ API: `POST /api/autojoin/plan | build | preview` (작업 목록 `GET /api/ai/job
 
 준비가 안 됐으면 문구 탭이 무엇을 하면 되는지 알려 줘요. 대본 글만 보내며 영상·소리는 보내지 않습니다.
 
-새 API: `GET /api/library`, `POST /api/library/ensure|upload`, `POST /api/beats`, `POST /api/beats/plan`, `GET/PUT /api/settings`, `POST /api/ai/copy`, `POST /api/thumbnail`, `GET/POST/DELETE /api/templates`, `/api/endings`(+`/preview`, `/apply`), `POST /api/template/apply|batch`, `GET/POST/DELETE /api/projects`, `POST /api/batch/export`.
+새 API: `GET /api/library`, `POST /api/library/ensure|upload`, `POST /api/beats`, `POST /api/beats/plan`, `GET/PUT /api/settings`, `POST /api/ai/copy`, `POST /api/thumbnail`, `POST /api/thumbnail/suggest`(썸네일 후보 자동 추천), `GET/POST/DELETE /api/templates`, `/api/endings`(+`/preview`, `/apply`), `POST /api/template/apply|batch`, `GET/POST/DELETE /api/projects`, `POST /api/batch/export`.
 
 ## 구조
 
